@@ -7,10 +7,16 @@ import sys
 
 from aiogram.types import BotCommandScopeAllPrivateChats
 
-from database import init_db, init_services_db
+from database import (
+    get_all_masters,
+    init_db,
+    init_schedule_db,
+    init_services_db,
+)
 from handlers import setup_routers
 from loader import bot, dp
 from middlewares.logging import LoggingMiddleware
+from utils.backup import backup_worker
 from utils.notify_admins import on_shutdown, on_startup
 from utils.set_botcommands import commands
 
@@ -23,9 +29,12 @@ async def main() -> None:
 
     await init_db()
     await init_services_db()
+    await init_schedule_db(await get_all_masters(active_only=False))
 
     await bot.delete_webhook(drop_pending_updates=True)
     await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
+
+    asyncio.create_task(backup_worker())
 
     try:
         await dp.start_polling(bot)
