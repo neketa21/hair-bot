@@ -1,12 +1,12 @@
-"""Client's 'My bookings' section: list, view, cancel, reschedule."""
+"""Client's 'My bookings' section: list, view, cancel, reschedule, repeat."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from html import escape
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery
 
 from data.config import settings
 from database import (
@@ -19,10 +19,13 @@ from database import (
     get_client_upcoming,
     get_free_slots,
     get_master_by_key,
+    get_masters_for_service,
+    get_service_by_key,
     reschedule_booking_by_client,
     status_label,
 )
 from keyboards.inline import (
+    get_days_keyboard,
     kb_booking_card,
     kb_cancel_confirm,
     kb_cancelled_list,
@@ -32,6 +35,7 @@ from keyboards.inline import (
     kb_resched_slots,
     kb_upcoming_list,
 )
+from states.booking import Booking
 from states.client_reschedule import ClientReschedule
 
 router = Router(name="users:my_bookings")
@@ -69,7 +73,11 @@ async def cb_upcoming(callback: CallbackQuery) -> None:
         day, time_ = _day_time(b)
         master = await get_master_by_key(b["master"])
         master_name = master["name"] if master else b["master"]
-        lines.append(f"{i}. <b>{escape(b['service_name'] or b['service'])}</b>\n{format_date_ru(day)} · {time_}\nМастер: {escape(master_name)}\n")
+        lines.append(
+            f"{i}. <b>{escape(b['service_name'] or b['service'])}</b>\n"
+            f"{format_date_ru(day)} · {time_}\n"
+            f"Мастер: {escape(master_name)}\n"
+        )
     await callback.message.edit_text("\n".join(lines), reply_markup=kb_upcoming_list(bookings))
     await callback.answer()
 
@@ -85,7 +93,10 @@ async def cb_history(callback: CallbackQuery) -> None:
     lines = ["📜 <b>История посещений</b>\n"]
     for b in bookings:
         day, _ = _day_time(b)
-        lines.append(f"✅ {format_date_ru(day)}\n{escape(b['service_name'] or b['service'])} · {format_price(b['service_price'] or 0)}")
+        lines.append(
+            f"✅ {format_date_ru(day)}\n"
+            f"{escape(b['service_name'] or b['service'])} · {format_price(b['service_price'] or 0)}"
+        )
     await callback.message.edit_text("\n".join(lines), reply_markup=kb_history_list(bookings))
     await callback.answer()
 
@@ -118,9 +129,6 @@ async def cb_view(callback: CallbackQuery) -> None:
     day, time_ = _day_time(b)
     start = b["start_time"][11:16]
     end = b["end_time"][11:16]
-    can_manage = b["status"] in ("pending", "confirmed") and b["start_time"] > date.today().isoformat() + " 00:00"
-    # более точная проверка на будущее
-    from datetime import datetime
     can_manage = b["status"] in ("pending", "confirmed") and b["start_time"] > datetime.now().strftime("%Y-%m-%d %H:%M")
     text = (
         f"📋 <b>Запись №{b['id']}</b>\n\n"
@@ -167,7 +175,6 @@ async def cb_cancel_yes(callback: CallbackQuery) -> None:
         f"✅ Запись №{booking_id} отменена.\n\nЕсли захотите — /start",
         reply_markup=kb_my_menu(0, 0),
     )
-    # уведомление админу
     day, time_ = _day_time(b)
     admin_text = (
         "❌ <b>Клиент отменил запись</b>\n\n"
@@ -184,8 +191,6 @@ async def cb_cancel_yes(callback: CallbackQuery) -> None:
             pass
     await callback.answer("Отменено")
 
-
-# ---------- RESCHEDULE ----------
 
 @router.callback_query(F.data.startswith("my:resched:"))
 async def cb_resched_start(callback: CallbackQuery, state: FSMContext) -> None:
@@ -249,7 +254,6 @@ async def cb_resched_slot(callback: CallbackQuery, state: FSMContext) -> None:
         f"✅ Запись №{booking_id} перенесена на {format_date_ru(new_day)} в {new_slot}.",
         reply_markup=kb_my_menu(0, 0),
     )
-    # уведомление админу
     b = await get_booking_by_id(booking_id)
     admin_text = (
         "🔄 <b>Клиент перенёс запись</b>\n\n"
@@ -266,5 +270,51 @@ async def cb_resched_slot(callback: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.callback_query(F.data == "my:repeat")
-async def cb_repeat(callback: CallbackQuery) -> None:
-    await callback.answer("Функция появится позже", show_alert=True)
+async def cb_repeat(callback: CallbackQuery, state: FSMContext) -> None:
+    """Повтор последней записи: предзаполняем услугу и мастера, показываем выбор дня."""
+    user = callback.from_user
+    history = await get_client_history(user.id)
+    if not history:
+        await callback.answer("У вас ещё нет завершённых записей для повтора.", show_alert=True)
+        return
+
+    last = history[0]
+    service = await get_service_by_key(last["service"])
+    if not service or not service["is_active"]:
+        await callback.answer("Услуга из последней записи сейчас недоступна. Выберите заново.", show_alert=True)
+        # запускаем обычный сценарий записи
+        from handlers.users.booking import cmd_book  # не используем, просто fallback
+        await callback.message.edit_text(
+            "Услуга из последней записи недоступна. Нажмите /book, чтобы выбрать заново.",
+        )
+        return
+
+    master = await get_master_by_key(last["master"])
+    if not master:
+        await callback.answer("Мастер больше не работает.", show_alert=True)
+        return
+    masters_for_service = await get_masters_for_service(service["id"])
+    if not any(m["key"] == master["key"] for m in masters_for_service):
+        await callback.answer("Этот мастер больше не выполняет выбранную услугу.", show_alert=True)
+        return
+
+    await state.clear()
+    await state.set_data({
+        "service_id": service["id"],
+        "service_key": service["key"],
+        "service_name": service["name"],
+        "service_price": service["price"],
+        "duration": service["duration"],
+        "master_key": master["key"],
+        "master_name": master["name"],
+    })
+    await state.set_state(Booking.day)
+
+    await callback.message.edit_text(
+        f"🔄 <b>Повтор записи</b>\n\n"
+        f"✂️ Услуга: <b>{escape(service['name'])}</b> — {format_price(service['price'])}\n"
+        f"👤 Мастер: <b>{escape(master['name'])}</b>\n\n"
+        f"Выберите день:",
+        reply_markup=get_days_keyboard(),
+    )
+    await callback.answer("Поехали!")
