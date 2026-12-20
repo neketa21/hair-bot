@@ -133,17 +133,31 @@ async def cb_day(callback: CallbackQuery, state: FSMContext) -> None:
 async def cb_slot(callback: CallbackQuery, state: FSMContext) -> None:
     slot = callback.data.split(":", 1)[1]
     await state.update_data(slot=slot)
-    await state.set_state(Booking.phone)
+    await state.set_state(Booking.name)
     data = await state.get_data()
     await callback.message.edit_text(
         f"Услуга: <b>{escape(data['service_name'])}</b>\n"
         f"Стоимость: <b>{format_price(data['service_price'])}</b>\n"
         f"Мастер: <b>{escape(data['master_name'])}</b>\n"
         f"Когда: <b>{data['day']} в {slot}</b>\n\n"
-        "Оставьте номер телефона для подтверждения:",
+        "Как вас зовут? Напишите имя:",
         reply_markup=get_cancel_keyboard(),
     )
     await callback.answer()
+
+
+@router.message(Booking.name, F.text)
+async def msg_name(message: Message, state: FSMContext) -> None:
+    name = (message.text or "").strip()
+    if not (2 <= len(name) <= 60) or not any(ch.isalpha() for ch in name):
+        await message.answer("Пожалуйста, введите имя (2–60 символов, буквы):")
+        return
+    await state.update_data(client_name=name)
+    await state.set_state(Booking.phone)
+    await message.answer(
+        f"Спасибо, <b>{escape(name)}</b>! Теперь оставьте номер телефона для подтверждения:",
+        reply_markup=get_cancel_keyboard(),
+    )
 
 
 @router.message(Booking.phone, F.text)
@@ -158,12 +172,13 @@ async def msg_phone(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     await message.answer(
         "Проверьте запись:\n\n"
+        f"Имя: <b>{escape(data.get('client_name', '—'))}</b>\n"
+        f"Телефон: <b>{escape(phone)}</b>\n\n"
         f"Услуга: <b>{escape(data['service_name'])}</b>\n"
         f"Стоимость: <b>{format_price(data['service_price'])}</b>\n"
         f"Длительность: <b>{data['duration']} мин</b>\n"
         f"Мастер: <b>{escape(data['master_name'])}</b>\n"
-        f"Когда: <b>{data['day']} в {data['slot']}</b>\n"
-        f"Телефон: <b>{escape(phone)}</b>\n\n"
+        f"Когда: <b>{data['day']} в {data['slot']}</b>\n\n"
         "Всё верно?",
         reply_markup=get_confirm_keyboard(),
     )
@@ -173,9 +188,10 @@ async def msg_phone(message: Message, state: FSMContext) -> None:
 async def cb_confirm(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     user = callback.from_user
+    client_name = data.get("client_name") or user.full_name
     ok = await create_booking(
         client_id=user.id,
-        client_name=user.full_name,
+        client_name=client_name,
         client_phone=data["phone"],
         master=data["master_key"],
         service=data["service_key"],
@@ -205,19 +221,21 @@ async def cb_confirm(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await callback.message.edit_text(
         "✅ <b>Вы записаны!</b>\n\n"
+        f"Имя: <b>{escape(client_name)}</b>\n"
+        f"Телефон: <b>{escape(data['phone'])}</b>\n\n"
         f"Услуга: <b>{escape(data['service_name'])}</b>\n"
         f"Стоимость: <b>{format_price(data['service_price'])}</b>\n"
         f"Длительность: <b>{data['duration']} мин</b>\n"
         f"Мастер: <b>{escape(data['master_name'])}</b>\n"
-        f"Когда: <b>{data['day']} в {data['slot']}</b>\n"
-        f"Телефон: <b>{escape(data['phone'])}</b>\n\n"
+        f"Когда: <b>{data['day']} в {data['slot']}</b>\n\n"
         "Ждём вас!"
     )
 
     admin_text = (
         "🆕 <b>Новая запись</b>\n\n"
-        f"Клиент: {escape(user.full_name)} (@{escape(user.username or '—')}, id={user.id})\n"
+        f"Клиент: <b>{escape(client_name)}</b>\n"
         f"Телефон: {escape(data['phone'])}\n"
+        f"Telegram: @{escape(user.username or '—')} (id={user.id})\n\n"
         f"Услуга: {escape(data['service_name'])}\n"
         f"Стоимость: {format_price(data['service_price'])}\n"
         f"Длительность: {data['duration']} мин\n"
