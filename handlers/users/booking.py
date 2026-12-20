@@ -189,7 +189,7 @@ async def cb_confirm(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     user = callback.from_user
     client_name = data.get("client_name") or user.full_name
-    ok = await create_booking(
+    booking_id = await create_booking(
         client_id=user.id,
         client_name=client_name,
         client_phone=data["phone"],
@@ -201,8 +201,9 @@ async def cb_confirm(callback: CallbackQuery, state: FSMContext) -> None:
         service_duration=data["duration"],
         day=data["day"],
         start_hhmm=data["slot"],
+        source="telegram",
     )
-    if not ok:
+    if not booking_id:
         free = await get_free_slots(data["master_key"], data["day"], data["duration"])
         if not free:
             await state.clear()

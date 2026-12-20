@@ -1,4 +1,16 @@
-from .db import DB_PATH, create_booking, get_free_slots, init_db
+from .db import (
+    DB_PATH,
+    cancel_booking,
+    create_booking,
+    format_date_ru,
+    get_all_bookings,
+    get_booking_by_id,
+    get_bookings_for_day,
+    get_free_slots,
+    init_db,
+    reschedule_booking,
+    update_booking_field,
+)
 from .services import (
     format_price,
     get_active_services,
@@ -17,9 +29,16 @@ from .services import (
 
 __all__ = [
     "DB_PATH",
+    "cancel_booking",
     "create_booking",
+    "format_date_ru",
+    "get_all_bookings",
+    "get_booking_by_id",
+    "get_bookings_for_day",
     "get_free_slots",
     "init_db",
+    "reschedule_booking",
+    "update_booking_field",
     "format_price",
     "get_active_services",
     "get_all_masters",

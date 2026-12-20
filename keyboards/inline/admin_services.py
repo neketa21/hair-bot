@@ -14,7 +14,7 @@ def get_admin_services_keyboard(services: list[dict]) -> InlineKeyboardMarkup:
             text=f"{status} {s['name']} — {format_price(s['price'])} · {s['duration']} мин",
             callback_data=f"adm:svc:{s['id']}",
         )])
-    rows.append([InlineKeyboardButton(text="✖ Закрыть", callback_data="adm:close")])
+    rows.append([InlineKeyboardButton(text="⬅ В меню", callback_data="adm:main")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

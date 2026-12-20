@@ -4,11 +4,9 @@ from __future__ import annotations
 from html import escape
 
 from aiogram import F, Router
-from aiogram.filters import BaseFilter, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
-from data.config import settings
 from database import (
     format_price,
     get_all_masters,
@@ -27,15 +25,9 @@ from keyboards.inline import (
     get_admin_services_keyboard,
 )
 from states.admin_services import AdminServiceEdit
+from utils.admin import IsAdmin
 
 router = Router(name="users:admin_services")
-
-
-class IsAdmin(BaseFilter):
-    async def __call__(self, event: Message | CallbackQuery) -> bool:
-        return event.from_user is not None and event.from_user.id in settings.admins
-
-
 router.message.filter(IsAdmin())
 router.callback_query.filter(IsAdmin())
 
@@ -53,17 +45,19 @@ def _card_text(service: dict, masters: list[dict]) -> str:
     )
 
 
-@router.message(Command("admin"))
-async def cmd_admin(message: Message, state: FSMContext) -> None:
+@router.callback_query(F.data == "adm:services")
+async def cb_services_menu(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     services = await get_all_services()
     if not services:
-        await message.answer("Услуг пока нет.")
+        await callback.message.edit_text("Услуг пока нет.")
+        await callback.answer()
         return
-    await message.answer(
+    await callback.message.edit_text(
         "⚙️ <b>Управление услугами</b>\n\nВыберите услугу:",
         reply_markup=get_admin_services_keyboard(services),
     )
+    await callback.answer()
 
 
 @router.callback_query(F.data == "adm:list")
@@ -130,25 +124,25 @@ async def msg_value(message: Message, state: FSMContext) -> None:
             await message.answer("Цена должна быть целым числом. Попробуйте ещё раз:")
             return
         if value < 0:
-            await message.answer("Цена не может быть отрицательной. Попробуйте ещё раз:")
+            await message.answer("Цена не может быть отрицательной:")
             return
     elif field == "duration":
         try:
             value = int(raw)
         except ValueError:
-            await message.answer("Длительность должна быть целым числом. Попробуйте ещё раз:")
+            await message.answer("Длительность должна быть целым числом:")
             return
         if value <= 0:
-            await message.answer("Длительность должна быть больше нуля. Попробуйте ещё раз:")
+            await message.answer("Длительность должна быть больше нуля:")
             return
     elif field == "name":
         if not raw or len(raw) > 100:
-            await message.answer("Название должно быть от 1 до 100 символов. Попробуйте ещё раз:")
+            await message.answer("Название должно быть от 1 до 100 символов:")
             return
         value = raw
     elif field == "description":
         if len(raw) > 300:
-            await message.answer("Описание не должно превышать 300 символов. Попробуйте ещё раз:")
+            await message.answer("Описание не должно превышать 300 символов:")
             return
         value = raw
     else:
@@ -212,12 +206,3 @@ async def cb_mtoggle(callback: CallbackQuery) -> None:
         reply_markup=get_admin_masters_keyboard(service_id, masters, selected)
     )
     await callback.answer("Обновлено")
-
-
-@router.callback_query(F.data == "adm:close")
-async def cb_close(callback: CallbackQuery) -> None:
-    try:
-        await callback.message.delete()
-    except Exception:
-        pass
-    await callback.answer()
