@@ -56,6 +56,7 @@ from .my_bookings import (
     kb_resched_slots,
     kb_upcoming_list,
 )
+from .privacy import kb_privacy_confirm
 from .start_kb import get_start_keyboard
 
 __all__ = [
@@ -77,5 +78,6 @@ __all__ = [
     "kb_back_to_main", "kb_booking_card", "kb_cancel_confirm", "kb_cancelled_list",
     "kb_history_list", "kb_my_menu", "kb_resched_days", "kb_resched_slots",
     "kb_upcoming_list",
+    "kb_privacy_confirm",
     "get_start_keyboard",
 ]

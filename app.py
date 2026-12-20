@@ -13,11 +13,13 @@ from database import (
     init_schedule_db,
     init_services_db,
 )
+from database.reminders import init_reminders_db
 from handlers import setup_routers
 from loader import bot, dp
 from middlewares.logging import LoggingMiddleware
 from utils.backup import backup_worker
 from utils.notify_admins import on_shutdown, on_startup
+from utils.reminders import reminder_worker
 from utils.set_botcommands import commands
 
 
@@ -30,11 +32,13 @@ async def main() -> None:
     await init_db()
     await init_services_db()
     await init_schedule_db(await get_all_masters(active_only=False))
+    await init_reminders_db()
 
     await bot.delete_webhook(drop_pending_updates=True)
     await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
 
     asyncio.create_task(backup_worker())
+    asyncio.create_task(reminder_worker(bot))
 
     try:
         await dp.start_polling(bot)

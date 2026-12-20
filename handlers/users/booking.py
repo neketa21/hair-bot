@@ -155,7 +155,9 @@ async def msg_name(message: Message, state: FSMContext) -> None:
     await state.update_data(client_name=name)
     await state.set_state(Booking.phone)
     await message.answer(
-        f"Спасибо, <b>{escape(name)}</b>! Теперь оставьте номер телефона для подтверждения:",
+        f"Спасибо, <b>{escape(name)}</b>! Теперь оставьте номер телефона для подтверждения:\n\n"
+        "<i>Нажимая «Отправить», вы соглашаетесь на обработку персональных данных "
+        "(имя, телефон, Telegram ID) для оформления записи и напоминаний. Подробнее: /privacy</i>",
         reply_markup=get_cancel_keyboard(),
     )
 
