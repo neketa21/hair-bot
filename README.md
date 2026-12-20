@@ -180,7 +180,7 @@ python app.py
 
 ## 📬 Контакты
 
-- Telegram (разработчик): [@neketa21](https://t.me/neketa21)
+- Telegram (разработчик): [@NikitaBotManager](https://t.me/NikitaBotManager)
 - GitHub: [@neketa21](https://github.com/neketa21)
 - **Демо-бот:** [@ManHairStyle_bot](https://t.me/ManHairStyle_bot)
 
