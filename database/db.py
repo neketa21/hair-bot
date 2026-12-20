@@ -10,8 +10,7 @@ WORKDAY_START_HOUR = 10
 WORKDAY_END_HOUR = 20
 SLOT_STEP_MINUTES = 30
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "barber.db")
-
+DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(__file__), "barber.db"))
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bookings (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
