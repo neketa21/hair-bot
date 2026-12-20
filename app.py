@@ -7,8 +7,8 @@ import sys
 
 from aiogram.types import BotCommandScopeAllPrivateChats
 
+from database import init_db, init_services_db
 from handlers import setup_routers
-from database import init_db
 from loader import bot, dp
 from middlewares.logging import LoggingMiddleware
 from utils.notify_admins import on_shutdown, on_startup
@@ -22,7 +22,8 @@ async def main() -> None:
     dp.shutdown.register(on_shutdown)
 
     await init_db()
-    
+    await init_services_db()
+
     await bot.delete_webhook(drop_pending_updates=True)
     await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
 

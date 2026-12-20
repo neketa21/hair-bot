@@ -1,14 +1,4 @@
-"""SQLite storage for bookings + free-slot calculation.
-
-Key design decision: we do NOT store "free slots". We store only real
-bookings and compute free slots on the fly. This removes the whole class
-of bugs where "free slot" records drift out of sync with bookings.
-
-Race-condition protection: create_booking() runs an INSERT inside a
-BEGIN IMMEDIATE transaction and re-checks that the requested interval is
-still free. If two clients hit the same slot at the same moment, only one
-INSERT wins, the other gets False and the handler asks to pick another slot.
-"""
+"""SQLite storage for bookings + free-slot calculation."""
 from __future__ import annotations
 
 import os
@@ -16,11 +6,9 @@ from datetime import date, datetime, time, timedelta
 
 import aiosqlite
 
-# --- Configuration (change here to change the barbershop schedule) ----------
-
-WORKDAY_START_HOUR = 10  # first slot starts at 10:00
-WORKDAY_END_HOUR = 20    # last slot must END by 20:00
-SLOT_STEP_MINUTES = 30   # slots go every 30 minutes
+WORKDAY_START_HOUR = 10
+WORKDAY_END_HOUR = 20
+SLOT_STEP_MINUTES = 30
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "barber.db")
 
@@ -32,8 +20,12 @@ CREATE TABLE IF NOT EXISTS bookings (
     client_phone  TEXT    NOT NULL,
     master        TEXT    NOT NULL,
     service       TEXT    NOT NULL,
-    start_time    TEXT    NOT NULL,   -- 'YYYY-MM-DD HH:MM'
-    end_time      TEXT    NOT NULL,   -- 'YYYY-MM-DD HH:MM'
+    service_id    INTEGER,
+    service_name  TEXT,
+    service_price INTEGER,
+    service_duration INTEGER,
+    start_time    TEXT    NOT NULL,
+    end_time      TEXT    NOT NULL,
     status        TEXT    NOT NULL DEFAULT 'active',
     created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -42,39 +34,35 @@ CREATE INDEX IF NOT EXISTS idx_bookings_master_day
 """
 
 
-# --- Init -------------------------------------------------------------------
-
-
 async def init_db() -> None:
-    """Create the table and index if they do not exist. Safe to call on every start."""
     async with aiosqlite.connect(DB_PATH) as db:
         await db.executescript(SCHEMA)
+        async with db.execute("PRAGMA table_info(bookings)") as cur:
+            existing = {row[1] for row in await cur.fetchall()}
+        for col, ddl in (
+            ("service_id", "INTEGER"),
+            ("service_name", "TEXT"),
+            ("service_price", "INTEGER"),
+            ("service_duration", "INTEGER"),
+        ):
+            if col not in existing:
+                await db.execute(f"ALTER TABLE bookings ADD COLUMN {col} {ddl}")
         await db.commit()
 
 
-# --- Helpers ----------------------------------------------------------------
-
-
 def _to_dt(day: str, hhmm: str) -> datetime:
-    """Build a datetime from 'YYYY-MM-DD' and 'HH:MM'."""
     h, m = hhmm.split(":")
     return datetime.combine(date.fromisoformat(day), time(int(h), int(m)))
 
 
 def _to_db(dt: datetime) -> str:
-    """Serialize to 'YYYY-MM-DD HH:MM' (lexicographic order == chronological)."""
     return dt.strftime("%Y-%m-%d %H:%M")
 
 
 def _all_slot_starts(day: str, duration_min: int) -> list[datetime]:
-    """Every possible slot start for the given day and service duration.
-
-    A slot is generated only if start + duration <= WORKDAY_END_HOUR:00.
-    """
     day_start = datetime.combine(date.fromisoformat(day), time(WORKDAY_START_HOUR, 0))
     day_end = datetime.combine(date.fromisoformat(day), time(WORKDAY_END_HOUR, 0))
     duration = timedelta(minutes=duration_min)
-
     slots: list[datetime] = []
     cursor = day_start
     while cursor + duration <= day_end:
@@ -83,18 +71,9 @@ def _all_slot_starts(day: str, duration_min: int) -> list[datetime]:
     return slots
 
 
-# --- Public API -------------------------------------------------------------
-
-
 async def get_free_slots(master: str, day: str, duration_min: int) -> list[str]:
-    """Return free slot starts for a master on a day, as 'HH:MM' strings.
-
-    A slot is free if it does not overlap any active booking of this master.
-    Past slots (for today) are filtered out too.
-    """
     duration = timedelta(minutes=duration_min)
     now = datetime.now()
-
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
             "SELECT start_time, end_time FROM bookings "
@@ -106,13 +85,11 @@ async def get_free_slots(master: str, day: str, duration_min: int) -> list[str]:
                  datetime.strptime(row[1], "%Y-%m-%d %H:%M"))
                 for row in await cursor.fetchall()
             ]
-
     free: list[str] = []
     for start in _all_slot_starts(day, duration_min):
         end = start + duration
-        if start < now:  # cannot book in the past
+        if start < now:
             continue
-        # overlap test: [start, end) vs [b_start, b_end)
         if any(start < b_end and end > b_start for b_start, b_end in busy):
             continue
         free.append(start.strftime("%H:%M"))
@@ -126,17 +103,15 @@ async def create_booking(
     client_phone: str,
     master: str,
     service: str,
+    service_id: int,
+    service_name: str,
+    service_price: int,
+    service_duration: int,
     day: str,
     start_hhmm: str,
-    duration_min: int,
 ) -> bool:
-    """Atomically create a booking. Returns True on success, False if slot is taken.
-
-    The whole check-and-insert runs inside BEGIN IMMEDIATE, so two parallel
-    clients cannot both insert the same interval.
-    """
     start_dt = _to_dt(day, start_hhmm)
-    end_dt = start_dt + timedelta(minutes=duration_min)
+    end_dt = start_dt + timedelta(minutes=service_duration)
     start_s = _to_db(start_dt)
     end_s = _to_db(end_dt)
 
@@ -156,9 +131,11 @@ async def create_booking(
             await db.execute(
                 "INSERT INTO bookings "
                 "(client_id, client_name, client_phone, master, service, "
+                " service_id, service_name, service_price, service_duration, "
                 " start_time, end_time) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (client_id, client_name, client_phone, master, service,
+                 service_id, service_name, service_price, service_duration,
                  start_s, end_s),
             )
             await db.commit()
