@@ -36,6 +36,7 @@ from .admin_services import (
     get_admin_service_card_keyboard,
     get_admin_services_keyboard,
 )
+from .admin_stats import kb_stats_menu
 from .booking import (
     get_cancel_keyboard,
     get_confirm_keyboard,
@@ -72,6 +73,7 @@ __all__ = [
     "kb_week_day_edit", "kb_week_days",
     "get_admin_cancel_keyboard", "get_admin_masters_keyboard",
     "get_admin_service_card_keyboard", "get_admin_services_keyboard",
+    "kb_stats_menu",
     "get_cancel_keyboard", "get_confirm_keyboard", "get_days_keyboard",
     "get_masters_keyboard", "get_services_keyboard", "get_slots_keyboard",
     "get_main_menu",

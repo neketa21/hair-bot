@@ -9,4 +9,5 @@ commands = [
     BotCommand(command="book", description="Записаться"),
     BotCommand(command="privacy", description="Политика ПД"),
     BotCommand(command="delete_me", description="Удалить мои данные"),
+    BotCommand(command="stats", description="Статистика (админ)"),
 ]

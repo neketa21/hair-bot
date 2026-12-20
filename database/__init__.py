@@ -34,13 +34,14 @@ from .services import (
     get_service_by_key, get_service_masters_keys, init_services_db,
     set_service_masters, toggle_service, update_service,
 )
+from .stats import get_stats_for_period
 
 __all__ = [
-    "DB_PATH", "auto_complete_expired", "cancel_booking", "cancel_booking_by_client", "create_booking",
-    "format_date_ru", "get_all_bookings", "get_booking_by_id", "get_bookings_for_day",
-    "get_client_cancelled", "get_client_history", "get_client_upcoming",
-    "get_free_slots", "init_db", "reschedule_booking", "reschedule_booking_by_client",
-    "status_label", "update_booking_field",
+    "DB_PATH", "auto_complete_expired", "cancel_booking", "cancel_booking_by_client",
+    "create_booking", "format_date_ru", "get_all_bookings", "get_booking_by_id",
+    "get_bookings_for_day", "get_client_cancelled", "get_client_history",
+    "get_client_upcoming", "get_free_slots", "init_db", "reschedule_booking",
+    "reschedule_booking_by_client", "status_label", "update_booking_field",
     "add_block", "add_break", "add_vacation", "delete_block", "delete_break",
     "delete_date_override", "delete_vacation", "get_all_blocks", "get_all_breaks",
     "get_block_by_id", "get_blocks", "get_bookings_in_interval",
@@ -53,4 +54,5 @@ __all__ = [
     "get_master_by_key", "get_masters_for_service", "get_service_by_id",
     "get_service_by_key", "get_service_masters_keys", "init_services_db",
     "set_service_masters", "toggle_service", "update_service",
+    "get_stats_for_period",
 ]
