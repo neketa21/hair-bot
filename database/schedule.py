@@ -327,3 +327,47 @@ async def get_bookings_in_interval(master_key: str, day: str, start_hhmm: str, e
         if b_start < end_dt and b_end > start_dt:
             result.append(b)
     return result
+
+
+async def get_bookings_in_window(master_key: str, date_from: str, date_to: str) -> list[dict]:
+    """Все активные записи мастера в диапазоне дат (включительно)."""
+    from .db import get_bookings_for_day
+    result: list[dict] = []
+    d_start = date.fromisoformat(date_from)
+    d_end = date.fromisoformat(date_to)
+    current = d_start
+    while current <= d_end:
+        day = current.isoformat()
+        bookings = await get_bookings_for_day(day, master_key)
+        result.extend(bookings)
+        current += timedelta(days=1)
+    return result
+
+
+async def get_bookings_in_recurring_interval(
+    master_key: str,
+    weekday: int | None,
+    start_hhmm: str,
+    end_hhmm: str,
+    days_ahead: int = 60,
+) -> list[dict]:
+    """Записи, пересекающиеся с регулярным перерывом.
+    weekday=None — ежедневно; weekday=0..6 — конкретный день недели.
+    """
+    from .db import get_bookings_for_day
+    today = date.today()
+    result: list[dict] = []
+    for offset in range(days_ahead):
+        d = today + timedelta(days=offset)
+        if weekday is not None and d.weekday() != weekday:
+            continue
+        day = d.isoformat()
+        bookings = await get_bookings_for_day(day, master_key)
+        start_dt = datetime.strptime(f"{day} {start_hhmm}", "%Y-%m-%d %H:%M")
+        end_dt = datetime.strptime(f"{day} {end_hhmm}", "%Y-%m-%d %H:%M")
+        for b in bookings:
+            b_start = datetime.strptime(b["start_time"], "%Y-%m-%d %H:%M")
+            b_end = datetime.strptime(b["end_time"], "%Y-%m-%d %H:%M")
+            if b_start < end_dt and b_end > start_dt:
+                result.append(b)
+    return result

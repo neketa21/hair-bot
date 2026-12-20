@@ -127,29 +127,29 @@ def kb_settings_menu(master_key: str, settings: dict) -> InlineKeyboardMarkup:
     ])
 
 
-def kb_block_confirm(master_key: str, day: str, conflicts_count: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"✅ Всё равно заблокировать ({conflicts_count})", callback_data="adm_sch:bl_force")],
-        [InlineKeyboardButton(text="❌ Отмена", callback_data=f"adm_sch:block_pick:{master_key}:{day}")],
-    ])
-
-
-def kb_date_off_confirm(master_key: str, day: str, conflicts_count: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"✅ Всё равно сделать выходным ({conflicts_count})", callback_data="adm_sch:date_off_force")],
-        [InlineKeyboardButton(text="❌ Отмена", callback_data=f"adm_sch:date_pick:{master_key}:{day}")],
-    ])
-
-
-def kb_date_set_confirm(master_key: str, day: str, conflicts_count: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"✅ Всё равно изменить ({conflicts_count})", callback_data="adm_sch:date_set_force")],
-        [InlineKeyboardButton(text="❌ Отмена", callback_data=f"adm_sch:date_pick:{master_key}:{day}")],
-    ])
-
-
-def kb_break_confirm(master_key: str, day: str, conflicts_count: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"✅ Всё равно добавить ({conflicts_count})", callback_data="adm_sch:br_force")],
-        [InlineKeyboardButton(text="❌ Отмена", callback_data=f"adm_sch:m:{master_key}")],
-    ])
+def kb_conflict_bookings(
+    bookings: list[dict],
+    confirm_cb: str,
+    cancel_cb: str,
+    confirm_label: str,
+    max_buttons: int = 10,
+) -> InlineKeyboardMarkup:
+    """Кнопки-записи (клик → alert с деталями) + подтверждение + отмена."""
+    rows: list[list[InlineKeyboardButton]] = []
+    for b in bookings[:max_buttons]:
+        day_str = b["start_time"][:10]
+        start_str = b["start_time"][11:16]
+        end_str = b["end_time"][11:16]
+        name = b["client_name"][:18]
+        rows.append([InlineKeyboardButton(
+            text=f"📋 {day_str} {start_str}–{end_str} · {name}",
+            callback_data=f"adm_sch:show:{b['id']}",
+        )])
+    if len(bookings) > max_buttons:
+        rows.append([InlineKeyboardButton(
+            text=f"… ещё {len(bookings) - max_buttons} записей",
+            callback_data="adm_sch:ignore",
+        )])
+    rows.append([InlineKeyboardButton(text=confirm_label, callback_data=confirm_cb)])
+    rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data=cancel_cb)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)

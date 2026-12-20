@@ -1,7 +1,7 @@
-"""Интерфейс управления расписанием мастера."""
+"""Интерфейс управления расписанием мастера (финальная версия)."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from html import escape
 
 from aiogram import F, Router
@@ -18,14 +18,16 @@ from database import (
     delete_date_override,
     delete_vacation,
     format_date_ru,
-    get_all_breaks,
     get_all_blocks,
+    get_all_breaks,
     get_all_masters,
+    get_block_by_id,
     get_blocks,
     get_bookings_for_day,
     get_bookings_in_interval,
+    get_bookings_in_recurring_interval,
+    get_bookings_in_window,
     get_break_by_id,
-    get_block_by_id,
     get_breaks,
     get_date_override,
     get_day_schedule,
@@ -38,16 +40,14 @@ from database import (
     set_day_schedule,
     set_master_setting,
 )
+from database import get_booking_by_id
 from keyboards.inline import (
-    kb_block_confirm,
     kb_blocks_list,
-    kb_break_confirm,
     kb_breaks_list,
     kb_cancel_to,
-    kb_date_off_confirm,
+    kb_conflict_bookings,
     kb_date_override_actions,
     kb_date_pick,
-    kb_date_set_confirm,
     kb_schedule_card,
     kb_schedule_masters,
     kb_settings_menu,
@@ -63,6 +63,7 @@ router.callback_query.filter(IsAdmin())
 
 WEEKDAY_NAMES = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
 WEEKDAY_SHORT = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+WD_MAP = {"пн": 0, "вт": 1, "ср": 2, "чт": 3, "пт": 4, "сб": 5, "вс": 6}
 
 
 class SchState(StatesGroup):
@@ -78,6 +79,20 @@ def _parse_hhmm(s: str) -> str | None:
     except Exception:
         return None
     return None
+
+
+def _conflict_text(header: str, bookings: list[dict], footer: str) -> str:
+    lines = [header, ""]
+    for b in bookings[:20]:
+        day_str = b["start_time"][:10]
+        s = b["start_time"][11:16]
+        e = b["end_time"][11:16]
+        lines.append(f"• {day_str} {s}–{e} — {b['client_name']}")
+    if len(bookings) > 20:
+        lines.append(f"… и ещё {len(bookings) - 20}")
+    lines.append("")
+    lines.append(footer)
+    return "\n".join(lines)
 
 
 async def _master_card_text(mk: str) -> str:
@@ -125,6 +140,37 @@ async def cb_master_card(cb: CallbackQuery, state: FSMContext) -> None:
     await cb.message.edit_text(await _master_card_text(mk), reply_markup=kb_schedule_card(mk))
     await cb.answer()
 
+
+@router.callback_query(F.data.startswith("adm_sch:show:"))
+async def cb_show_booking(cb: CallbackQuery) -> None:
+    bid = int(cb.data.split(":")[2])
+    b = await get_booking_by_id(bid)
+    if not b:
+        await cb.answer("Запись не найдена", show_alert=True)
+        return
+    master = await get_master_by_key(b["master"])
+    master_name = master["name"] if master else b["master"]
+    day = b["start_time"][:10]
+    start = b["start_time"][11:16]
+    end = b["end_time"][11:16]
+    text = (
+        f"📋 Запись #{b['id']}\n\n"
+        f"👤 {b['client_name']}\n"
+        f"📱 {b.get('client_phone') or '—'}\n"
+        f"✂️ {b['service_name'] or b['service']}\n"
+        f"💈 {master_name}\n"
+        f"📅 {format_date_ru(day)}\n"
+        f"🕐 {start}–{end}"
+    )
+    await cb.answer(text, show_alert=True)
+
+
+@router.callback_query(F.data == "adm_sch:ignore")
+async def cb_ignore(cb: CallbackQuery) -> None:
+    await cb.answer()
+
+
+# ========== Недельный график ==========
 
 @router.callback_query(F.data.startswith("adm_sch:week:"))
 async def cb_week(cb: CallbackQuery, state: FSMContext) -> None:
@@ -190,6 +236,21 @@ async def cb_wd_end(cb: CallbackQuery, state: FSMContext) -> None:
     await cb.answer()
 
 
+@router.callback_query(F.data.startswith("adm_sch:wd_break:"))
+async def cb_wd_break(cb: CallbackQuery, state: FSMContext) -> None:
+    _, _, mk, wd_s = cb.data.split(":")
+    await state.set_state(SchState.wait_value)
+    await state.update_data(kind="wd_break", mk=mk, wd=int(wd_s))
+    await cb.message.edit_text(
+        f"☕ Перерыв по {WEEKDAY_NAMES[int(wd_s)]}\n\n"
+        "Введите время в формате HH:MM-HH:MM (например, 14:00-14:30):",
+        reply_markup=kb_cancel_to(f"adm_sch:wd:{mk}:{wd_s}"),
+    )
+    await cb.answer()
+
+
+# ========== Конкретная дата ==========
+
 @router.callback_query(F.data.startswith("adm_sch:date:"))
 async def cb_date_menu(cb: CallbackQuery, state: FSMContext) -> None:
     mk = cb.data.split(":")[2]
@@ -232,14 +293,24 @@ async def cb_date_off(cb: CallbackQuery, state: FSMContext) -> None:
     _, _, mk, day = cb.data.split(":")
     conflicts = await get_bookings_for_day(day, mk)
     if conflicts:
-        text = f"⚠️ На {format_date_ru(day)} есть активные записи ({len(conflicts)}).\n\n"
-        for b in conflicts[:10]:
-            text += f"• {b['start_time'][11:16]}–{b['end_time'][11:16]} — {b['client_name']}\n"
-        if len(conflicts) > 10:
-            text += f"… и ещё {len(conflicts) - 10}\n"
-        text += "\nЗаписи не будут удалены автоматически. Сделать выходным?"
-        await state.update_data(kind="date_off_confirm", mk=mk, day=day)
-        await cb.message.edit_text(text, reply_markup=kb_date_off_confirm(mk, day, len(conflicts)))
+        await state.update_data(
+            kind="date_off_confirm",
+            mk=mk, day=day,
+        )
+        text = _conflict_text(
+            f"⚠️ На {format_date_ru(day)} есть активные записи ({len(conflicts)}):",
+            conflicts,
+            "Записи не будут удалены автоматически. Сделать выходным?",
+        )
+        await cb.message.edit_text(
+            text,
+            reply_markup=kb_conflict_bookings(
+                conflicts,
+                confirm_cb="adm_sch:date_off_force",
+                cancel_cb=f"adm_sch:date_pick:{mk}:{day}",
+                confirm_label=f"✅ Всё равно сделать выходным ({len(conflicts)})",
+            ),
+        )
         await cb.answer()
         return
     await set_date_override(mk, day, None, None, True)
@@ -269,6 +340,24 @@ async def cb_date_reset(cb: CallbackQuery, state: FSMContext) -> None:
     await cb.answer("Сброшено")
     await cb_date_pick_day(cb, state)
 
+
+@router.callback_query(F.data == "adm_sch:date_set_force")
+async def cb_date_set_force(cb: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    mk, day = data.get("mk"), data.get("day")
+    a, b = data.get("start"), data.get("end")
+    if mk and day and a and b:
+        await set_date_override(mk, day, a, b, False)
+    await state.clear()
+    await cb.answer("Часы обновлены")
+    if mk and day:
+        await cb.message.edit_text(
+            f"🗓 <b>{format_date_ru(day)}</b>\n\nРабочие часы: {a}–{b}",
+            reply_markup=kb_date_override_actions(mk, day),
+        )
+
+
+# ========== Перерывы ==========
 
 @router.callback_query(F.data.startswith("adm_sch:breaks:"))
 async def cb_breaks(cb: CallbackQuery, state: FSMContext) -> None:
@@ -317,9 +406,19 @@ async def cb_br_add_start(cb: CallbackQuery, state: FSMContext) -> None:
 @router.callback_query(F.data == "adm_sch:br_force")
 async def cb_br_force(cb: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
-    mk, day, start, end = data.get("mk"), data.get("day"), data.get("start"), data.get("end")
-    if mk and day and start and end:
-        await add_break(mk, start, end, "", day=day)
+    mk = data.get("mk")
+    btype = data.get("br_type")
+    weekday = data.get("br_weekday")
+    day = data.get("br_day")
+    start = data.get("start")
+    end = data.get("end")
+    if mk and start and end:
+        if btype == "weekday" and weekday is not None:
+            await add_break(mk, start, end, "", weekday=weekday)
+        elif btype == "date" and day:
+            await add_break(mk, start, end, "", day=day)
+        else:
+            await add_break(mk, start, end, "")
     await state.clear()
     await cb.answer("Перерыв добавлен")
     if mk:
@@ -329,6 +428,8 @@ async def cb_br_force(cb: CallbackQuery, state: FSMContext) -> None:
             reply_markup=kb_breaks_list(mk, breaks),
         )
 
+
+# ========== Блокировки ==========
 
 @router.callback_query(F.data.startswith("adm_sch:block:"))
 async def cb_block_menu(cb: CallbackQuery, state: FSMContext) -> None:
@@ -384,7 +485,9 @@ async def cb_bl_del(cb: CallbackQuery, state: FSMContext) -> None:
 @router.callback_query(F.data == "adm_sch:bl_force")
 async def cb_bl_force(cb: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
-    mk, day, start, end, reason = data.get("mk"), data.get("day"), data.get("start"), data.get("end"), data.get("reason", "")
+    mk, day = data.get("mk"), data.get("day")
+    start, end = data.get("start"), data.get("end")
+    reason = data.get("reason", "")
     if mk and day and start and end:
         await add_block(mk, day, start, end, reason)
     await state.clear()
@@ -402,6 +505,8 @@ async def cb_bl_force(cb: CallbackQuery, state: FSMContext) -> None:
         await state.update_data(kind="bl_add", mk=mk, day=day)
         await cb.message.edit_text("\n".join(lines), reply_markup=kb_blocks_list(mk, day, blocks))
 
+
+# ========== Отпуска ==========
 
 @router.callback_query(F.data.startswith("adm_sch:vacation:"))
 async def cb_vac_menu(cb: CallbackQuery, state: FSMContext) -> None:
@@ -444,6 +549,27 @@ async def cb_vac_add(cb: CallbackQuery, state: FSMContext) -> None:
     await cb.answer()
 
 
+@router.callback_query(F.data == "adm_sch:vac_force")
+async def cb_vac_force(cb: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    mk = data.get("mk")
+    date_from = data.get("date_from")
+    date_to = data.get("date_to")
+    kind_type = data.get("vac_kind", "vacation")
+    if mk and date_from and date_to:
+        await add_vacation(mk, date_from, date_to, kind_type)
+    await state.clear()
+    await cb.answer("Отпуск добавлен")
+    if mk:
+        vac = await get_vacations(mk)
+        await cb.message.edit_text(
+            "🏖 <b>Отпуска и больничные</b>\n\nНажмите 🗑 чтобы удалить:",
+            reply_markup=kb_vacations_list(mk, vac),
+        )
+
+
+# ========== Настройки ==========
+
 @router.callback_query(F.data.startswith("adm_sch:settings:"))
 async def cb_settings(cb: CallbackQuery, state: FSMContext) -> None:
     mk = cb.data.split(":")[2]
@@ -481,6 +607,8 @@ async def cb_set_horizon(cb: CallbackQuery, state: FSMContext) -> None:
     await cb.answer()
 
 
+# ========== Единый обработчик ввода ==========
+
 @router.message(SchState.wait_value, F.text)
 async def msg_wait(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
@@ -512,6 +640,44 @@ async def msg_wait(message: Message, state: FSMContext) -> None:
         await message.answer(f"✅ Окончание {WEEKDAY_NAMES[wd]}: {t}")
         return
 
+    if kind == "wd_break":
+        tp = text.replace(" ", "").split("-")
+        if len(tp) != 2:
+            await message.answer("Формат: HH:MM-HH:MM")
+            return
+        a, b = _parse_hhmm(tp[0]), _parse_hhmm(tp[1])
+        if not a or not b:
+            await message.answer("Неверное время")
+            return
+        wd = data["wd"]
+        conflicts = await get_bookings_in_recurring_interval(mk, wd, a, b)
+        if conflicts:
+            await state.update_data(
+                kind="br_confirm",
+                br_type="weekday",
+                br_weekday=wd,
+                start=a, end=b,
+            )
+            txt = _conflict_text(
+                f"⚠️ Найдено записей по {WEEKDAY_NAMES[wd]} в интервал {a}–{b}: {len(conflicts)}",
+                conflicts,
+                "Записи не будут удалены. Всё равно добавить перерыв?",
+            )
+            await message.answer(
+                txt,
+                reply_markup=kb_conflict_bookings(
+                    conflicts,
+                    confirm_cb="adm_sch:br_force",
+                    cancel_cb=f"adm_sch:wd:{mk}:{wd}",
+                    confirm_label=f"✅ Всё равно добавить ({len(conflicts)})",
+                ),
+            )
+            return
+        await add_break(mk, a, b, "", weekday=wd)
+        await state.clear()
+        await message.answer(f"✅ Перерыв {WEEKDAY_SHORT[wd]} {a}–{b}")
+        return
+
     if kind == "date_set":
         parts = text.replace(" ", "").split("-")
         if len(parts) != 2:
@@ -525,13 +691,20 @@ async def msg_wait(message: Message, state: FSMContext) -> None:
         conflicts = await get_bookings_for_day(day, mk)
         if conflicts:
             await state.update_data(kind="date_set_confirm", start=a, end=b)
-            text_w = f"⚠️ На {format_date_ru(day)} есть активные записи ({len(conflicts)}).\n\n"
-            for bk in conflicts[:10]:
-                text_w += f"• {bk['start_time'][11:16]}–{bk['end_time'][11:16]} — {bk['client_name']}\n"
-            if len(conflicts) > 10:
-                text_w += f"… и ещё {len(conflicts) - 10}\n"
-            text_w += f"\nНовые часы: {a}–{b}. Записи не будут удалены. Применить?"
-            await message.answer(text_w, reply_markup=kb_date_set_confirm(mk, day, len(conflicts)))
+            txt = _conflict_text(
+                f"⚠️ На {format_date_ru(day)} есть активные записи ({len(conflicts)}):",
+                conflicts,
+                f"Новые часы: {a}–{b}. Записи не будут удалены. Применить?",
+            )
+            await message.answer(
+                txt,
+                reply_markup=kb_conflict_bookings(
+                    conflicts,
+                    confirm_cb="adm_sch:date_set_force",
+                    cancel_cb=f"adm_sch:date_pick:{mk}:{day}",
+                    confirm_label=f"✅ Всё равно применить ({len(conflicts)})",
+                ),
+            )
             return
         await set_date_override(mk, day, a, b, False)
         await state.clear()
@@ -553,17 +726,65 @@ async def msg_wait(message: Message, state: FSMContext) -> None:
             await message.answer("Неверное время")
             return
 
-        wd_map = {"пн": 0, "вт": 1, "ср": 2, "чт": 3, "пт": 4, "сб": 5, "вс": 6}
-        if scope_str in wd_map:
-            await add_break(mk, a, b, "", weekday=wd_map[scope_str])
+        if scope_str in WD_MAP:
+            wd = WD_MAP[scope_str]
+            conflicts = await get_bookings_in_recurring_interval(mk, wd, a, b)
+            if conflicts:
+                await state.update_data(
+                    kind="br_confirm",
+                    br_type="weekday",
+                    br_weekday=wd,
+                    start=a, end=b,
+                )
+                txt = _conflict_text(
+                    f"⚠️ Найдено записей по {WEEKDAY_NAMES[wd]} в интервал {a}–{b}: {len(conflicts)}",
+                    conflicts,
+                    "Записи не будут удалены. Всё равно добавить перерыв?",
+                )
+                await message.answer(
+                    txt,
+                    reply_markup=kb_conflict_bookings(
+                        conflicts,
+                        confirm_cb="adm_sch:br_force",
+                        cancel_cb=f"adm_sch:m:{mk}",
+                        confirm_label=f"✅ Всё равно добавить ({len(conflicts)})",
+                    ),
+                )
+                return
+            await add_break(mk, a, b, "", weekday=wd)
             await state.clear()
             await message.answer(f"✅ Перерыв {scope_str} {a}–{b}")
             return
+
         if scope_str == "ежедневно":
+            conflicts = await get_bookings_in_recurring_interval(mk, None, a, b)
+            if conflicts:
+                await state.update_data(
+                    kind="br_confirm",
+                    br_type="daily",
+                    br_weekday=None,
+                    start=a, end=b,
+                )
+                txt = _conflict_text(
+                    f"⚠️ Найдено записей в интервал {a}–{b} (все дни): {len(conflicts)}",
+                    conflicts,
+                    "Записи не будут удалены. Всё равно добавить перерыв?",
+                )
+                await message.answer(
+                    txt,
+                    reply_markup=kb_conflict_bookings(
+                        conflicts,
+                        confirm_cb="adm_sch:br_force",
+                        cancel_cb=f"adm_sch:m:{mk}",
+                        confirm_label=f"✅ Всё равно добавить ({len(conflicts)})",
+                    ),
+                )
+                return
             await add_break(mk, a, b, "")
             await state.clear()
             await message.answer(f"✅ Перерыв ежедневно {a}–{b}")
             return
+
         try:
             dd, mm, yyyy = scope_str.split(".")
             iso = f"{yyyy}-{mm}-{dd}"
@@ -573,14 +794,26 @@ async def msg_wait(message: Message, state: FSMContext) -> None:
             return
         conflicts = await get_bookings_in_interval(mk, iso, a, b)
         if conflicts:
-            await state.update_data(kind="br_confirm", day=iso, start=a, end=b)
-            text_w = f"⚠️ На {format_date_ru(iso)} в интервал {a}–{b} попадают записи ({len(conflicts)}):\n\n"
-            for bk in conflicts[:10]:
-                text_w += f"• {bk['start_time'][11:16]}–{bk['end_time'][11:16]} — {bk['client_name']}\n"
-            if len(conflicts) > 10:
-                text_w += f"… и ещё {len(conflicts) - 10}\n"
-            text_w += "\nЗаписи не будут удалены. Всё равно добавить перерыв?"
-            await message.answer(text_w, reply_markup=kb_break_confirm(mk, iso, len(conflicts)))
+            await state.update_data(
+                kind="br_confirm",
+                br_type="date",
+                br_day=iso,
+                start=a, end=b,
+            )
+            txt = _conflict_text(
+                f"⚠️ На {format_date_ru(iso)} в {a}–{b} попадают записи ({len(conflicts)}):",
+                conflicts,
+                "Записи не будут удалены. Всё равно добавить перерыв?",
+            )
+            await message.answer(
+                txt,
+                reply_markup=kb_conflict_bookings(
+                    conflicts,
+                    confirm_cb="adm_sch:br_force",
+                    cancel_cb=f"adm_sch:m:{mk}",
+                    confirm_label=f"✅ Всё равно добавить ({len(conflicts)})",
+                ),
+            )
             return
         await add_break(mk, a, b, "", day=iso)
         await state.clear()
@@ -603,9 +836,69 @@ async def msg_wait(message: Message, state: FSMContext) -> None:
         kind_type = "vacation"
         if rest and rest[0].startswith("больнич"):
             kind_type = "sick"
+        conflicts = await get_bookings_in_window(mk, from_iso, to_iso)
+        if conflicts:
+            await state.update_data(
+                kind="vac_confirm",
+                date_from=from_iso, date_to=to_iso, vac_kind=kind_type,
+            )
+            txt = _conflict_text(
+                f"⚠️ В период {format_date_ru(from_iso)} — {format_date_ru(to_iso)} есть записи ({len(conflicts)}):",
+                conflicts,
+                "Записи не будут удалены. Всё равно добавить отпуск?",
+            )
+            await message.answer(
+                txt,
+                reply_markup=kb_conflict_bookings(
+                    conflicts,
+                    confirm_cb="adm_sch:vac_force",
+                    cancel_cb=f"adm_sch:m:{mk}",
+                    confirm_label=f"✅ Всё равно добавить ({len(conflicts)})",
+                ),
+            )
+            return
         await add_vacation(mk, from_iso, to_iso, kind_type)
         await state.clear()
         await message.answer(f"✅ Добавлено: {from_iso} — {to_iso}")
+        return
+
+    if kind == "bl_add":
+        parts = text.split(" ", 1)
+        time_part = parts[0]
+        reason = parts[1] if len(parts) > 1 else ""
+        tp = time_part.split("-")
+        if len(tp) != 2:
+            await message.answer("Формат: HH:MM-HH:MM причина")
+            return
+        a, b = _parse_hhmm(tp[0]), _parse_hhmm(tp[1])
+        if not a or not b:
+            await message.answer("Неверное время. HH:MM-HH:MM")
+            return
+        day = data["day"]
+        conflicts = await get_bookings_in_interval(mk, day, a, b)
+        if conflicts:
+            await state.update_data(
+                kind="bl_confirm",
+                start=a, end=b, reason=reason,
+            )
+            txt = _conflict_text(
+                f"⚠️ На {format_date_ru(day)} в {a}–{b} попадают записи ({len(conflicts)}):",
+                conflicts,
+                "Перед блокировкой их нужно перенести или отменить.",
+            )
+            await message.answer(
+                txt,
+                reply_markup=kb_conflict_bookings(
+                    conflicts,
+                    confirm_cb="adm_sch:bl_force",
+                    cancel_cb=f"adm_sch:block_pick:{mk}:{day}",
+                    confirm_label=f"✅ Всё равно заблокировать ({len(conflicts)})",
+                ),
+            )
+            return
+        await add_block(mk, day, a, b, reason)
+        await state.clear()
+        await message.answer(f"✅ Заблокировано {format_date_ru(day)} {a}–{b} ({reason or '—'})")
         return
 
     if kind == "set_step":
@@ -634,49 +927,9 @@ async def msg_wait(message: Message, state: FSMContext) -> None:
         await message.answer("Введите число от 1 до 180:")
         return
 
-    if kind == "bl_add":
-        # формат: HH:MM-HH:MM причина (причина может отсутствовать)
-        parts = text.split(" ", 1)
-        time_part = parts[0]
-        reason = parts[1] if len(parts) > 1 else ""
-        tp = time_part.split("-")
-        if len(tp) != 2:
-            await message.answer("Формат: HH:MM-HH:MM причина")
-            return
-        a, b = _parse_hhmm(tp[0]), _parse_hhmm(tp[1])
-        if not a or not b:
-            await message.answer("Неверное время. HH:MM-HH:MM")
-            return
-        day = data["day"]
-        conflicts = await get_bookings_in_interval(mk, day, a, b)
-        if conflicts:
-            await state.update_data(kind="bl_confirm", start=a, end=b, reason=reason)
-            text_w = f"⚠️ На {format_date_ru(day)} в интервал {a}–{b} попадают записи ({len(conflicts)}):\n\n"
-            for bk in conflicts[:10]:
-                text_w += f"• {bk['start_time'][11:16]}–{bk['end_time'][11:16]} — {bk['client_name']}\n"
-            if len(conflicts) > 10:
-                text_w += f"… и ещё {len(conflicts) - 10}\n"
-            text_w += "\nПеред блокировкой их нужно перенести или отменить."
-            await message.answer(text_w, reply_markup=kb_block_confirm(mk, day, len(conflicts)))
-            return
-        await add_block(mk, day, a, b, reason)
+    if kind in ("date_set_confirm", "br_confirm", "vac_confirm", "bl_confirm"):
         await state.clear()
-        await message.answer(f"✅ Заблокировано {format_date_ru(day)} {a}–{b} ({reason or '—'})")
-        return
-
-    if kind == "date_set_confirm":
-        await state.clear()
-        await message.answer("Отменено.")
-        return
-
-    if kind == "br_confirm":
-        await state.clear()
-        await message.answer("Отменено.")
-        return
-
-    if kind == "bl_confirm":
-        await state.clear()
-        await message.answer("Отменено.")
+        await message.answer("❌ Отменено.")
         return
 
     await state.clear()
