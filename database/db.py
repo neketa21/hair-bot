@@ -6,10 +6,6 @@ from datetime import date, datetime, time, timedelta
 
 import aiosqlite
 
-WORKDAY_START_HOUR = 10
-WORKDAY_END_HOUR = 20
-SLOT_STEP_MINUTES = 30
-
 DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(__file__), "barber.db"))
 
 MONTHS_RU = [
@@ -105,21 +101,48 @@ def _to_db(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%d %H:%M")
 
 
-def _all_slot_starts(day: str, duration_min: int) -> list[datetime]:
-    day_start = datetime.combine(date.fromisoformat(day), time(WORKDAY_START_HOUR, 0))
-    day_end = datetime.combine(date.fromisoformat(day), time(WORKDAY_END_HOUR, 0))
-    duration = timedelta(minutes=duration_min)
-    slots: list[datetime] = []
-    cursor = day_start
-    while cursor + duration <= day_end:
-        slots.append(cursor)
-        cursor += timedelta(minutes=SLOT_STEP_MINUTES)
-    return slots
-
-
 async def get_free_slots(master: str, day: str, duration_min: int, exclude_id: int | None = None) -> list[str]:
+    """Единая функция расчёта свободных слотов: учитывает график, перерывы, блокировки, отпуска и записи."""
+    from datetime import datetime as _dt, time as _time
+    from .schedule import (
+        get_breaks, get_blocks, get_date_override, get_day_schedule,
+        get_master_settings, is_on_vacation,
+    )
+
+    date_obj = date.fromisoformat(day)
+    today = date.today()
+    if date_obj < today:
+        return []
+
+    settings = await get_master_settings(master)
+    if date_obj > today + timedelta(days=settings["horizon_days"]):
+        return []
+
+    if await is_on_vacation(master, day):
+        return []
+
+    override = await get_date_override(master, day)
+    if override:
+        if override["is_off"]:
+            return []
+        work_start = override["start_time"]
+        work_end = override["end_time"]
+    else:
+        day_sched = await get_day_schedule(master, date_obj.weekday())
+        if not day_sched or day_sched["is_off"]:
+            return []
+        work_start = day_sched["start_time"]
+        work_end = day_sched["end_time"]
+
+    def _t(s: str) -> _time:
+        h, m = s.split(":")
+        return _time(int(h), int(m))
+
+    start_dt = _dt.combine(date_obj, _t(work_start))
+    end_dt = _dt.combine(date_obj, _t(work_end))
     duration = timedelta(minutes=duration_min)
-    now = datetime.now()
+    step = settings["slot_step"]
+
     async with aiosqlite.connect(DB_PATH) as db:
         query = "SELECT start_time, end_time FROM bookings WHERE master = ? AND status = 'active' AND start_time LIKE ?"
         params: list = [master, f"{day}%"]
@@ -128,18 +151,31 @@ async def get_free_slots(master: str, day: str, duration_min: int, exclude_id: i
             params.append(exclude_id)
         async with db.execute(query, params) as cursor:
             busy = [
-                (datetime.strptime(row[0], "%Y-%m-%d %H:%M"),
-                 datetime.strptime(row[1], "%Y-%m-%d %H:%M"))
+                (_dt.strptime(row[0], "%Y-%m-%d %H:%M"),
+                 _dt.strptime(row[1], "%Y-%m-%d %H:%M"))
                 for row in await cursor.fetchall()
             ]
+
+    now = datetime.now()
+    breaks = await get_breaks(master, day)
+    blocks = await get_blocks(master, day)
+
+    def _intersect(start, end, intervals):
+        return any(start < i_end and end > i_start for i_start, i_end in intervals)
+
+    break_iv = [(_dt.combine(date_obj, _t(b["start_time"])), _dt.combine(date_obj, _t(b["end_time"]))) for b in breaks]
+    block_iv = [(_dt.combine(date_obj, _t(b["start_time"])), _dt.combine(date_obj, _t(b["end_time"]))) for b in blocks]
+
     free: list[str] = []
-    for start in _all_slot_starts(day, duration_min):
-        end = start + duration
-        if start < now:
-            continue
-        if any(start < b_end and end > b_start for b_start, b_end in busy):
-            continue
-        free.append(start.strftime("%H:%M"))
+    cur_start = start_dt
+    while cur_start + duration <= end_dt:
+        cur_end = cur_start + duration
+        if cur_start >= now:
+            if not _intersect(cur_start, cur_end, busy) \
+               and not _intersect(cur_start, cur_end, break_iv) \
+               and not _intersect(cur_start, cur_end, block_iv):
+                free.append(cur_start.strftime("%H:%M"))
+        cur_start += timedelta(minutes=step)
     return free
 
 
@@ -169,9 +205,7 @@ async def create_booking(
         await db.execute("BEGIN IMMEDIATE")
         try:
             async with db.execute(
-                "SELECT 1 FROM bookings "
-                "WHERE master = ? AND status = 'active' "
-                "  AND start_time < ? AND end_time > ?",
+                "SELECT 1 FROM bookings WHERE master = ? AND status = 'active' AND start_time < ? AND end_time > ?",
                 (master, end_s, start_s),
             ) as cursor:
                 if await cursor.fetchone() is not None:
@@ -179,14 +213,8 @@ async def create_booking(
                     return None
 
             cur = await db.execute(
-                "INSERT INTO bookings "
-                "(client_id, client_name, client_phone, master, service, "
-                " service_id, service_name, service_price, service_duration, "
-                " start_time, end_time, source, comment, created_by) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (client_id, client_name, client_phone, master, service,
-                 service_id, service_name, service_price, service_duration,
-                 start_s, end_s, source, comment, created_by),
+                "INSERT INTO bookings (client_id, client_name, client_phone, master, service, service_id, service_name, service_price, service_duration, start_time, end_time, source, comment, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (client_id, client_name, client_phone, master, service, service_id, service_name, service_price, service_duration, start_s, end_s, source, comment, created_by),
             )
             new_id = cur.lastrowid
             await db.commit()
@@ -222,10 +250,7 @@ async def get_all_bookings(limit: int = 20, offset: int = 0) -> tuple[list[dict]
         db.row_factory = aiosqlite.Row
         async with db.execute("SELECT COUNT(*) FROM bookings") as cur:
             total = (await cur.fetchone())[0]
-        async with db.execute(
-            "SELECT * FROM bookings ORDER BY start_time DESC LIMIT ? OFFSET ?",
-            (limit, offset),
-        ) as cur:
+        async with db.execute("SELECT * FROM bookings ORDER BY start_time DESC LIMIT ? OFFSET ?", (limit, offset)) as cur:
             rows = [dict(row) for row in await cur.fetchall()]
         return rows, total
 
@@ -263,18 +288,13 @@ async def reschedule_booking(booking_id: int, new_day: str, new_start_hhmm: str)
         await db.execute("BEGIN IMMEDIATE")
         try:
             async with db.execute(
-                "SELECT 1 FROM bookings "
-                "WHERE master = ? AND status = 'active' AND id != ? "
-                "  AND start_time < ? AND end_time > ?",
+                "SELECT 1 FROM bookings WHERE master = ? AND status = 'active' AND id != ? AND start_time < ? AND end_time > ?",
                 (booking["master"], booking_id, end_s, start_s),
             ) as cur:
                 if await cur.fetchone() is not None:
                     await db.rollback()
                     return False
-            await db.execute(
-                "UPDATE bookings SET start_time = ?, end_time = ? WHERE id = ?",
-                (start_s, end_s, booking_id),
-            )
+            await db.execute("UPDATE bookings SET start_time = ?, end_time = ? WHERE id = ?", (start_s, end_s, booking_id))
             await db.commit()
             return True
         except Exception:
