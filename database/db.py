@@ -332,7 +332,7 @@ async def reschedule_booking(booking_id: int, new_day: str, new_start_hhmm: str)
                 if await cur.fetchone() is not None:
                     await db.rollback()
                     return False
-            await db.execute("UPDATE bookings SET start_time = ?, end_time = ? WHERE id = ?", (start_s, end_s, booking_id))
+            await db.execute("UPDATE bookings SET start_time = ?, end_time = ?, reminder_sent = 0 WHERE id = ?", (start_s, end_s, booking_id))
             await db.commit()
             return True
         except Exception:
