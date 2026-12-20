@@ -14,6 +14,7 @@ from database import (
     get_all_bookings,
     get_all_masters,
     get_bookings_for_day,
+    status_label,
 )
 from keyboards.inline import get_admin_main_menu_keyboard, get_back_to_admin_keyboard
 from utils.admin import IsAdmin
@@ -135,7 +136,7 @@ async def cb_all_bookings(callback: CallbackQuery, state: FSMContext) -> None:
     lines = [f"👥 <b>Все записи</b> (всего: {total})", f"Стр. {page + 1}/{pages}\n"]
     buttons: list[list[InlineKeyboardButton]] = []
     for b in rows:
-        status_mark = {"active": "🟢", "cancelled": "🔴"}.get(b["status"], "⚪")
+        status_mark = {"pending": "🟡", "confirmed": "🟢", "completed": "✅", "cancelled": "🔴", "no_show": "⚫"}.get(b["status"], "⚪")
         date_str = b["start_time"][:10]
         time_str = b["start_time"][11:16]
         service_name = (b["service_name"] or b["service"])[:20]
@@ -171,7 +172,6 @@ async def cb_view_booking(callback: CallbackQuery, state: FSMContext) -> None:
         return
     master = await get_master_by_key(b["master"])
     master_name = master["name"] if master else b["master"]
-    status_label = {"active": "🟢 Активна", "cancelled": "🔴 Отменена"}.get(b["status"], b["status"])
     source_label = SOURCE_LABELS.get(b.get("source", "telegram"), b.get("source", "—"))
     start = b["start_time"][11:16]
     end = b["end_time"][11:16]
@@ -179,7 +179,7 @@ async def cb_view_booking(callback: CallbackQuery, state: FSMContext) -> None:
 
     lines = [
         f"📋 <b>Запись #{b['id']}</b>",
-        f"Статус: {status_label}\n",
+        f"Статус: {status_label(b['status'])}\n",
         f"👤 Клиент: <b>{b['client_name']}</b>",
     ]
     if b.get("client_phone"):
@@ -217,7 +217,7 @@ async def cb_cancel_confirm(callback: CallbackQuery, state: FSMContext) -> None:
     if not b:
         await callback.answer("Запись не найдена", show_alert=True)
         return
-    if b["status"] != "active":
+    if b["status"] not in ("pending", "confirmed"):
         await callback.answer("Запись уже отменена", show_alert=True)
         return
     await callback.message.edit_text(

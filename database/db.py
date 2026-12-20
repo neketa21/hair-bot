@@ -13,10 +13,24 @@ MONTHS_RU = [
     "июля", "августа", "сентября", "октября", "ноября", "декабря",
 ]
 
+STATUS_LABELS = {
+    "pending": "🟡 Ожидает подтверждения",
+    "confirmed": "🟢 Подтверждена",
+    "completed": "✅ Завершена",
+    "cancelled": "🔴 Отменена",
+    "no_show": "⚫ Клиент не пришёл",
+}
+
+ACTIVE_STATUSES = ("pending", "confirmed")
+
 
 def format_date_ru(iso_day: str) -> str:
     d = date.fromisoformat(iso_day)
     return f"{d.day} {MONTHS_RU[d.month - 1]}"
+
+
+def status_label(status: str) -> str:
+    return STATUS_LABELS.get(status, status)
 
 
 SCHEMA_V2 = """
@@ -33,7 +47,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     service_duration INTEGER,
     start_time    TEXT    NOT NULL,
     end_time      TEXT    NOT NULL,
-    status        TEXT    NOT NULL DEFAULT 'active',
+    status        TEXT    NOT NULL DEFAULT 'confirmed',
     source        TEXT    NOT NULL DEFAULT 'telegram',
     comment       TEXT,
     created_by    INTEGER,
@@ -70,7 +84,7 @@ async def init_db() -> None:
                     service_duration INTEGER,
                     start_time TEXT NOT NULL,
                     end_time TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'active',
+                    status TEXT NOT NULL DEFAULT 'confirmed',
                     source TEXT NOT NULL DEFAULT 'telegram',
                     comment TEXT,
                     created_by INTEGER,
@@ -89,6 +103,8 @@ async def init_db() -> None:
                 CREATE INDEX IF NOT EXISTS idx_bookings_master_day
                     ON bookings (master, start_time, status);
             """)
+        # миграция статусов: active -> confirmed
+        await db.execute("UPDATE bookings SET status = 'confirmed' WHERE status = 'active'")
         await db.commit()
 
 
@@ -102,7 +118,6 @@ def _to_db(dt: datetime) -> str:
 
 
 async def get_free_slots(master: str, day: str, duration_min: int, exclude_id: int | None = None) -> list[str]:
-    """Единая функция расчёта свободных слотов: учитывает график, перерывы, блокировки, отпуска и записи."""
     from datetime import datetime as _dt, time as _time
     from .schedule import (
         get_breaks, get_blocks, get_date_override, get_day_schedule,
@@ -144,8 +159,9 @@ async def get_free_slots(master: str, day: str, duration_min: int, exclude_id: i
     step = settings["slot_step"]
 
     async with aiosqlite.connect(DB_PATH) as db:
-        query = "SELECT start_time, end_time FROM bookings WHERE master = ? AND status = 'active' AND start_time LIKE ?"
-        params: list = [master, f"{day}%"]
+        placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+        query = f"SELECT start_time, end_time FROM bookings WHERE master = ? AND status IN ({placeholders}) AND start_time LIKE ?"
+        params: list = [master, *ACTIVE_STATUSES, f"{day}%"]
         if exclude_id is not None:
             query += " AND id != ?"
             params.append(exclude_id)
@@ -195,6 +211,7 @@ async def create_booking(
     source: str = "telegram",
     comment: str | None = None,
     created_by: int | None = None,
+    status: str = "confirmed",
 ) -> int | None:
     start_dt = _to_dt(day, start_hhmm)
     end_dt = start_dt + timedelta(minutes=service_duration)
@@ -204,17 +221,18 @@ async def create_booking(
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
+            placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
             async with db.execute(
-                "SELECT 1 FROM bookings WHERE master = ? AND status = 'active' AND start_time < ? AND end_time > ?",
-                (master, end_s, start_s),
+                f"SELECT 1 FROM bookings WHERE master = ? AND status IN ({placeholders}) AND start_time < ? AND end_time > ?",
+                (master, *ACTIVE_STATUSES, end_s, start_s),
             ) as cursor:
                 if await cursor.fetchone() is not None:
                     await db.rollback()
                     return None
 
             cur = await db.execute(
-                "INSERT INTO bookings (client_id, client_name, client_phone, master, service, service_id, service_name, service_price, service_duration, start_time, end_time, source, comment, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (client_id, client_name, client_phone, master, service, service_id, service_name, service_price, service_duration, start_s, end_s, source, comment, created_by),
+                "INSERT INTO bookings (client_id, client_name, client_phone, master, service, service_id, service_name, service_price, service_duration, start_time, end_time, status, source, comment, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (client_id, client_name, client_phone, master, service, service_id, service_name, service_price, service_duration, start_s, end_s, status, source, comment, created_by),
             )
             new_id = cur.lastrowid
             await db.commit()
@@ -235,7 +253,7 @@ async def get_booking_by_id(booking_id: int) -> dict | None:
 async def get_bookings_for_day(day: str, master: str | None = None) -> list[dict]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        query = "SELECT * FROM bookings WHERE start_time LIKE ? AND status = 'active'"
+        query = "SELECT * FROM bookings WHERE start_time LIKE ? AND status NOT IN ('cancelled','no_show')"
         params: list = [f"{day}%"]
         if master:
             query += " AND master = ?"
@@ -263,7 +281,26 @@ async def cancel_booking(booking_id: int) -> dict | None:
             if not row:
                 return None
             booking = dict(row)
-        if booking["status"] != "active":
+        if booking["status"] not in ACTIVE_STATUSES:
+            return None
+        await db.execute("UPDATE bookings SET status = 'cancelled' WHERE id = ?", (booking_id,))
+        await db.commit()
+        return booking
+
+
+async def cancel_booking_by_client(booking_id: int, client_id: int) -> dict | None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)) as cur:
+            row = await cur.fetchone()
+            if not row:
+                return None
+            booking = dict(row)
+        if booking["client_id"] != client_id:
+            return None
+        if booking["status"] not in ACTIVE_STATUSES:
+            return None
+        if booking["start_time"] <= datetime.now().strftime("%Y-%m-%d %H:%M"):
             return None
         await db.execute("UPDATE bookings SET status = 'cancelled' WHERE id = ?", (booking_id,))
         await db.commit()
@@ -275,7 +312,7 @@ async def reschedule_booking(booking_id: int, new_day: str, new_start_hhmm: str)
         db.row_factory = aiosqlite.Row
         async with db.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)) as cur:
             row = await cur.fetchone()
-            if not row or row["status"] != "active":
+            if not row or row["status"] not in ACTIVE_STATUSES:
                 return False
             booking = dict(row)
 
@@ -287,9 +324,10 @@ async def reschedule_booking(booking_id: int, new_day: str, new_start_hhmm: str)
 
         await db.execute("BEGIN IMMEDIATE")
         try:
+            placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
             async with db.execute(
-                "SELECT 1 FROM bookings WHERE master = ? AND status = 'active' AND id != ? AND start_time < ? AND end_time > ?",
-                (booking["master"], booking_id, end_s, start_s),
+                f"SELECT 1 FROM bookings WHERE master = ? AND status IN ({placeholders}) AND id != ? AND start_time < ? AND end_time > ?",
+                (booking["master"], *ACTIVE_STATUSES, booking_id, end_s, start_s),
             ) as cur:
                 if await cur.fetchone() is not None:
                     await db.rollback()
@@ -302,6 +340,16 @@ async def reschedule_booking(booking_id: int, new_day: str, new_start_hhmm: str)
             raise
 
 
+async def reschedule_booking_by_client(booking_id: int, client_id: int, new_day: str, new_start_hhmm: str) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT client_id, status FROM bookings WHERE id = ?", (booking_id,)) as cur:
+            row = await cur.fetchone()
+            if not row or row["client_id"] != client_id or row["status"] not in ACTIVE_STATUSES:
+                return False
+    return await reschedule_booking(booking_id, new_day, new_start_hhmm)
+
+
 async def update_booking_field(booking_id: int, field: str, value: object) -> None:
     allowed = {"client_name", "client_phone", "comment"}
     if field not in allowed:
@@ -309,3 +357,37 @@ async def update_booking_field(booking_id: int, field: str, value: object) -> No
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(f"UPDATE bookings SET {field} = ? WHERE id = ?", (value, booking_id))
         await db.commit()
+
+
+async def get_client_upcoming(client_id: int) -> list[dict]:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+        async with db.execute(
+            f"SELECT * FROM bookings WHERE client_id = ? AND status IN ({placeholders}) AND start_time >= ? ORDER BY start_time",
+            (client_id, *ACTIVE_STATUSES, now),
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+
+async def get_client_history(client_id: int) -> list[dict]:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+        async with db.execute(
+            f"SELECT * FROM bookings WHERE client_id = ? AND (status = 'completed' OR (status IN ({placeholders}) AND end_time < ?)) AND status NOT IN ('cancelled','no_show') ORDER BY start_time DESC",
+            (client_id, *ACTIVE_STATUSES, now),
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+
+async def get_client_cancelled(client_id: int) -> list[dict]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM bookings WHERE client_id = ? AND status IN ('cancelled','no_show') ORDER BY start_time DESC",
+            (client_id,),
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
