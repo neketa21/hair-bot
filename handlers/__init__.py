@@ -7,6 +7,7 @@ from . import channels, errors, groups
 from .users import (
     admin_booking,
     admin_menu,
+    admin_schedule,
     admin_services,
     booking,
     callbacks,
@@ -28,6 +29,7 @@ def setup_routers() -> Router:
         my_bookings.router,
         admin_menu.router,
         admin_services.router,
+        admin_schedule.router,
         admin_booking.router,
         booking.router,
         groups.router,

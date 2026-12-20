@@ -94,6 +94,7 @@ def get_admin_main_menu_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="📅 Расписание сегодня", callback_data="adm:schedule_today")],
         [InlineKeyboardButton(text="➕ Создать запись", callback_data="adm:create_booking")],
         [InlineKeyboardButton(text="👥 Все записи", callback_data="adm:all_bookings:0")],
+        [InlineKeyboardButton(text="🗓 Управление графиком", callback_data="adm:schedule")],
         [InlineKeyboardButton(text="✂️ Управление услугами", callback_data="adm:services")],
         [InlineKeyboardButton(text="✖ Закрыть", callback_data="adm:close")],
     ])
