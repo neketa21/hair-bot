@@ -391,3 +391,18 @@ async def get_client_cancelled(client_id: int) -> list[dict]:
             (client_id,),
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]
+
+
+async def auto_complete_expired() -> int:
+    """Переводит прошедшие активные записи (pending/confirmed) в статус completed.
+    Возвращает количество обновлённых записей.
+    """
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "UPDATE bookings SET status = 'completed' "
+            "WHERE status IN ('pending', 'confirmed') AND end_time < ?",
+            (now_str,),
+        )
+        await db.commit()
+        return cur.rowcount

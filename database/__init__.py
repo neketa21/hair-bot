@@ -1,5 +1,6 @@
 from .db import (
     DB_PATH,
+    auto_complete_expired,
     cancel_booking,
     cancel_booking_by_client,
     create_booking,
@@ -35,7 +36,7 @@ from .services import (
 )
 
 __all__ = [
-    "DB_PATH", "cancel_booking", "cancel_booking_by_client", "create_booking",
+    "DB_PATH", "auto_complete_expired", "cancel_booking", "cancel_booking_by_client", "create_booking",
     "format_date_ru", "get_all_bookings", "get_booking_by_id", "get_bookings_for_day",
     "get_client_cancelled", "get_client_history", "get_client_upcoming",
     "get_free_slots", "init_db", "reschedule_booking", "reschedule_booking_by_client",

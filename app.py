@@ -17,6 +17,7 @@ from database.reminders import init_reminders_db
 from handlers import setup_routers
 from loader import bot, dp
 from middlewares.logging import LoggingMiddleware
+from utils.autocomplete import autocomplete_worker
 from utils.backup import backup_worker
 from utils.notify_admins import on_shutdown, on_startup
 from utils.reminders import reminder_worker
@@ -39,6 +40,7 @@ async def main() -> None:
 
     asyncio.create_task(backup_worker())
     asyncio.create_task(reminder_worker(bot))
+    asyncio.create_task(autocomplete_worker())
 
     try:
         await dp.start_polling(bot)
