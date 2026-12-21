@@ -71,7 +71,7 @@ def kb_cancel_confirm(booking_id: int) -> InlineKeyboardMarkup:
 
 def kb_resched_days(booking_id: int) -> InlineKeyboardMarkup:
     weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-    today = datetime.now(timezone(timedelta(hours=3))).date()
+    today = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).date()
     rows = []
     for offset in range(7):
         d = today + timedelta(days=offset)

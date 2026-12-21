@@ -356,7 +356,7 @@ async def get_bookings_in_recurring_interval(
     weekday=None — ежедневно; weekday=0..6 — конкретный день недели.
     """
     from .db import get_bookings_for_day
-    today = datetime.now(timezone(timedelta(hours=3))).date()
+    today = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).date()
     result: list[dict] = []
     for offset in range(days_ahead):
         d = today + timedelta(days=offset)

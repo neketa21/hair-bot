@@ -126,7 +126,7 @@ async def get_free_slots(master: str, day: str, duration_min: int, exclude_id: i
     )
 
     date_obj = date.fromisoformat(day)
-    today = datetime.now(timezone(timedelta(hours=3))).date()
+    today = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).date()
     if date_obj < today:
         return []
 
@@ -173,7 +173,7 @@ async def get_free_slots(master: str, day: str, duration_min: int, exclude_id: i
                 for row in await cursor.fetchall()
             ]
 
-    now = datetime.now(timezone(timedelta(hours=3)))
+    now = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None)
     breaks = await get_breaks(master, day)
     blocks = await get_blocks(master, day)
 
@@ -301,7 +301,7 @@ async def cancel_booking_by_client(booking_id: int, client_id: int) -> dict | No
             return None
         if booking["status"] not in ACTIVE_STATUSES:
             return None
-        if booking["start_time"] <= datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m-%d %H:%M"):
+        if booking["start_time"] <= datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M"):
             return None
         await db.execute("UPDATE bookings SET status = 'cancelled' WHERE id = ?", (booking_id,))
         await db.commit()
@@ -361,7 +361,7 @@ async def update_booking_field(booking_id: int, field: str, value: object) -> No
 
 
 async def get_client_upcoming(client_id: int) -> list[dict]:
-    now = datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m-%d %H:%M")
+    now = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M")
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
@@ -373,7 +373,7 @@ async def get_client_upcoming(client_id: int) -> list[dict]:
 
 
 async def get_client_history(client_id: int) -> list[dict]:
-    now = datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m-%d %H:%M")
+    now = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M")
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
@@ -398,7 +398,7 @@ async def auto_complete_expired() -> int:
     """Переводит прошедшие активные записи (pending/confirmed) в статус completed.
     Возвращает количество обновлённых записей.
     """
-    now_str = datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m-%d %H:%M")
+    now_str = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M")
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
             "UPDATE bookings SET status = 'completed' "

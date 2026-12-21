@@ -34,9 +34,9 @@ SOURCE_LABELS = {
 
 
 async def _main_menu_text() -> str:
-    today = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+    today = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).date().isoformat()
     bookings = await get_bookings_for_day(today)
-    now_str = datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m-%d %H:%M")
+    now_str = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M")
     total = len(bookings)
     completed = sum(1 for b in bookings if b["end_time"] < now_str)
     upcoming = total - completed
@@ -83,7 +83,7 @@ async def cb_close(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "adm:schedule_today")
 async def cb_schedule_today(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    today = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+    today = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).date().isoformat()
     bookings = await get_bookings_for_day(today)
     masters = await get_all_masters(active_only=False)
     master_map = {m["key"]: m["name"] for m in masters}

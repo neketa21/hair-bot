@@ -52,7 +52,7 @@ def kb_week_day_edit(master_key: str, wd: int, day: dict) -> InlineKeyboardMarku
 
 def kb_date_pick(master_key: str, prefix: str) -> InlineKeyboardMarkup:
     weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-    today = datetime.now(timezone(timedelta(hours=3))).date()
+    today = datetime.now(timezone(timedelta(hours=3))).replace(tzinfo=None).date()
     rows = []
     for offset in range(14):
         d = today + timedelta(days=offset)
