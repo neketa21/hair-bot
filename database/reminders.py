@@ -2,7 +2,7 @@
 from __future__ import annotations
 from zoneinfo import ZoneInfo
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import aiosqlite
 
@@ -23,7 +23,7 @@ async def init_reminders_db() -> None:
 
 async def get_bookings_to_remind(minutes_before: int = 120) -> list[dict]:
     """Активные записи с client_id, которым пора напомнить (в пределах minutes_before)."""
-    now = datetime.now(ZoneInfo("Europe/Moscow"))
+    now = datetime.now(timezone(timedelta(hours=3)))
     now_str = now.strftime("%Y-%m-%d %H:%M")
     threshold_str = (now + timedelta(minutes=minutes_before)).strftime("%Y-%m-%d %H:%M")
 

@@ -2,7 +2,7 @@
 from __future__ import annotations
 from zoneinfo import ZoneInfo
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone, timedelta
 from html import escape
 
 from aiogram import F, Router
@@ -130,7 +130,7 @@ async def cb_view(callback: CallbackQuery) -> None:
     day, time_ = _day_time(b)
     start = b["start_time"][11:16]
     end = b["end_time"][11:16]
-    can_manage = b["status"] in ("pending", "confirmed") and b["start_time"] > datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d %H:%M")
+    can_manage = b["status"] in ("pending", "confirmed") and b["start_time"] > datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m-%d %H:%M")
     text = (
         f"📋 <b>Запись №{b['id']}</b>\n\n"
         f"{status_label(b['status'])}\n\n"

@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import asyncio
 import logging
-from datetime import date
+from datetime import date, timezone, timedelta
 
 from aiogram import Bot
 
