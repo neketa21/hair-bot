@@ -47,6 +47,7 @@ else:
 # ---------- 3. utils/autocomplete.py ----------
 Path("utils/autocomplete.py").write_text(r'''"""Фоновый воркер: авто-перевод прошедших записей в статус completed."""
 from __future__ import annotations
+from datetime import datetime, date, time, timedelta, timezone
 
 import asyncio
 import logging

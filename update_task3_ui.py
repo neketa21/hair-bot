@@ -6,7 +6,7 @@ files = {}
 files["database/schedule.py"] = r'''"""Планировщик мастеров: график, перерывы, исключения, блокировки, отпуска."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, time, timezone
 
 import aiosqlite
 

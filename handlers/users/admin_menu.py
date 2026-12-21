@@ -2,7 +2,7 @@
 from __future__ import annotations
 from zoneinfo import ZoneInfo
 
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta, time
 
 from aiogram import F, Router
 from aiogram.filters import Command

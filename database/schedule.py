@@ -2,7 +2,7 @@
 from __future__ import annotations
 from zoneinfo import ZoneInfo
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, time
 
 import aiosqlite
 

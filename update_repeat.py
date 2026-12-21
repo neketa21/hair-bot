@@ -3,7 +3,7 @@ from pathlib import Path
 handlers_code = r'''"""Client's 'My bookings' section: list, view, cancel, reschedule, repeat."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta, timezone
 from html import escape
 
 from aiogram import F, Router

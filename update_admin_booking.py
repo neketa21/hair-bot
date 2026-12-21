@@ -7,7 +7,7 @@ files["database/db.py"] = r'''"""SQLite storage for bookings + free-slot calcula
 from __future__ import annotations
 
 import os
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 import aiosqlite
 

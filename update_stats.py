@@ -6,7 +6,7 @@ files = {}
 files["database/stats.py"] = r'''"""Статистика по записям для админ-панели."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, time, timezone
 
 import aiosqlite
 

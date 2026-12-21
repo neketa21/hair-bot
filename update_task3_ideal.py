@@ -58,7 +58,7 @@ else:
 
 # ---------- 2. keyboards/inline/admin_schedule.py ----------
 files["keyboards/inline/admin_schedule.py"] = r'''from __future__ import annotations
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, time, timezone
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 
