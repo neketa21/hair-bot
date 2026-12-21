@@ -1,5 +1,6 @@
 """Inline keyboards for the barbershop booking flow."""
 from __future__ import annotations
+from zoneinfo import ZoneInfo
 
 from datetime import date, timedelta
 
@@ -31,7 +32,7 @@ def get_masters_keyboard(masters: list[dict]) -> InlineKeyboardMarkup:
 
 def get_days_keyboard() -> InlineKeyboardMarkup:
     weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-    today = date.today()
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     rows: list[list[InlineKeyboardButton]] = []
     for offset in range(7):
         d = today + timedelta(days=offset)

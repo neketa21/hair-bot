@@ -1,5 +1,6 @@
 """SQLite storage for bookings + free-slot calculation."""
 from __future__ import annotations
+from zoneinfo import ZoneInfo
 
 import os
 from datetime import date, datetime, time, timedelta
@@ -125,7 +126,7 @@ async def get_free_slots(master: str, day: str, duration_min: int, exclude_id: i
     )
 
     date_obj = date.fromisoformat(day)
-    today = date.today()
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     if date_obj < today:
         return []
 
@@ -172,7 +173,7 @@ async def get_free_slots(master: str, day: str, duration_min: int, exclude_id: i
                 for row in await cursor.fetchall()
             ]
 
-    now = datetime.now()
+    now = datetime.now(ZoneInfo("Europe/Moscow"))
     breaks = await get_breaks(master, day)
     blocks = await get_blocks(master, day)
 
@@ -300,7 +301,7 @@ async def cancel_booking_by_client(booking_id: int, client_id: int) -> dict | No
             return None
         if booking["status"] not in ACTIVE_STATUSES:
             return None
-        if booking["start_time"] <= datetime.now().strftime("%Y-%m-%d %H:%M"):
+        if booking["start_time"] <= datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d %H:%M"):
             return None
         await db.execute("UPDATE bookings SET status = 'cancelled' WHERE id = ?", (booking_id,))
         await db.commit()
@@ -360,7 +361,7 @@ async def update_booking_field(booking_id: int, field: str, value: object) -> No
 
 
 async def get_client_upcoming(client_id: int) -> list[dict]:
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d %H:%M")
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
@@ -372,7 +373,7 @@ async def get_client_upcoming(client_id: int) -> list[dict]:
 
 
 async def get_client_history(client_id: int) -> list[dict]:
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d %H:%M")
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
@@ -397,7 +398,7 @@ async def auto_complete_expired() -> int:
     """Переводит прошедшие активные записи (pending/confirmed) в статус completed.
     Возвращает количество обновлённых записей.
     """
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now_str = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%Y-%m-%d %H:%M")
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
             "UPDATE bookings SET status = 'completed' "

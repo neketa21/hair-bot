@@ -1,5 +1,6 @@
 """Фоновый воркер напоминаний клиентам за 2 часа до визита."""
 from __future__ import annotations
+from zoneinfo import ZoneInfo
 
 import asyncio
 import logging

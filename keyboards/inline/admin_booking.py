@@ -1,4 +1,5 @@
 from __future__ import annotations
+from zoneinfo import ZoneInfo
 
 from datetime import date, timedelta
 
@@ -27,7 +28,7 @@ def get_admin_booking_masters_keyboard(masters: list[dict]) -> InlineKeyboardMar
 
 def get_admin_booking_days_keyboard() -> InlineKeyboardMarkup:
     weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-    today = date.today()
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     rows: list[list[InlineKeyboardButton]] = []
     for offset in range(7):
         d = today + timedelta(days=offset)
@@ -109,7 +110,7 @@ def get_back_to_admin_keyboard() -> InlineKeyboardMarkup:
 
 def get_resched_days_keyboard(booking_id: int) -> InlineKeyboardMarkup:
     weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-    today = date.today()
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     rows: list[list[InlineKeyboardButton]] = []
     for offset in range(7):
         d = today + timedelta(days=offset)

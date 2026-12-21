@@ -1,4 +1,5 @@
 from __future__ import annotations
+from zoneinfo import ZoneInfo
 from datetime import date, timedelta
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -70,7 +71,7 @@ def kb_cancel_confirm(booking_id: int) -> InlineKeyboardMarkup:
 
 def kb_resched_days(booking_id: int) -> InlineKeyboardMarkup:
     weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-    today = date.today()
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     rows = []
     for offset in range(7):
         d = today + timedelta(days=offset)

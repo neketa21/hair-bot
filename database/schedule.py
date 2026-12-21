@@ -1,5 +1,6 @@
 """Планировщик мастеров: график, перерывы, исключения, блокировки, отпуска."""
 from __future__ import annotations
+from zoneinfo import ZoneInfo
 
 from datetime import date, datetime, timedelta
 
@@ -355,7 +356,7 @@ async def get_bookings_in_recurring_interval(
     weekday=None — ежедневно; weekday=0..6 — конкретный день недели.
     """
     from .db import get_bookings_for_day
-    today = date.today()
+    today = datetime.now(ZoneInfo("Europe/Moscow")).date()
     result: list[dict] = []
     for offset in range(days_ahead):
         d = today + timedelta(days=offset)
